@@ -1,0 +1,277 @@
+import pygame
+import sys
+import time
+
+# ── Constants ──────────────────────────────────────────────────────────────────
+
+WINDOW_WIDTH  = 540
+WINDOW_HEIGHT = 640        # extra room at top for score/status
+CELL_SIZE     = 180        # 540 / 3
+
+# Colors
+BG           = (15,  15,  20)
+GRID_COLOR   = (50,  50,  70)
+HOVER_COLOR  = (30,  30,  45)
+X_COLOR      = (80,  180, 255)
+O_COLOR      = (255, 100, 130)
+TIE_COLOR    = (160, 160, 180)
+TEXT_COLOR   = (220, 220, 235)
+DIM_COLOR    = (80,  80,  100)
+WIN_COLOR    = (255, 220, 80)
+
+WIN_LINES = [
+    [0,1,2],[3,4,5],[6,7,8],   # rows
+    [0,3,6],[1,4,7],[2,5,8],   # columns
+    [0,4,8],[2,4,6]            # diagonals
+]
+
+# ── Game Logic ─────────────────────────────────────────────────────────────────
+
+def check_winner(board):
+    for line in WIN_LINES:
+        a, b, c = line
+        if board[a] and board[a] == board[b] == board[c]:
+            return board[a], line   # e.g. ('O', [0,1,2])
+    if all(cell is not None for cell in board):
+        return 'draw', []
+    return None, []
+
+def minimax(board, is_maximizing):
+    result, _ = check_winner(board)
+    if result == 'O':    return 10
+    if result == 'X':    return -10
+    if result == 'draw': return 0
+
+    if is_maximizing:
+        best = -float('inf')
+        for i in range(9):
+            if board[i] is None:
+                board[i] = 'O'
+                score = minimax(board, False)
+                board[i] = None
+                best = max(best, score)
+        return best
+    else:
+        best = float('inf')
+        for i in range(9):
+            if board[i] is None:
+                board[i] = 'X'
+                score = minimax(board, True)
+                board[i] = None
+                best = min(best, score)
+        return best
+
+def best_move(board):
+    best_score = -float('inf')
+    move = None
+    for i in range(9):
+        if board[i] is None:
+            board[i] = 'O'
+            score = minimax(board, False)
+            board[i] = None
+            if score > best_score:
+                best_score = score
+                move = i
+    return move
+
+# ── Drawing Helpers ────────────────────────────────────────────────────────────
+
+def cell_rect(index):
+    """Returns the pygame.Rect for a board cell (0–8), offset below the header."""
+    row = index // 3
+    col = index % 3
+    x = col * CELL_SIZE
+    y = row * CELL_SIZE + 100   # 100px header
+    return pygame.Rect(x, y, CELL_SIZE, CELL_SIZE)
+
+def draw_x(surface, rect, color, alpha=255):
+    """Draw an X with rounded lines inside a cell rect."""
+    s = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+    pad = 40
+    thick = 12
+    pygame.draw.line(s, (*color, alpha),
+                     (pad, pad), (rect.width - pad, rect.height - pad), thick)
+    pygame.draw.line(s, (*color, alpha),
+                     (rect.width - pad, pad), (pad, rect.height - pad), thick)
+    surface.blit(s, rect.topleft)
+
+def draw_o(surface, rect, color, alpha=255):
+    """Draw an O circle inside a cell rect."""
+    s = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+    center = (rect.width // 2, rect.height // 2)
+    pygame.draw.circle(s, (*color, alpha), center, 55, 12)
+    surface.blit(s, rect.topleft)
+
+def draw_grid(surface):
+    """Draw the 3x3 grid lines."""
+    for i in range(1, 3):
+        # vertical
+        pygame.draw.line(surface, GRID_COLOR,
+                         (i * CELL_SIZE, 100),
+                         (i * CELL_SIZE, 100 + CELL_SIZE * 3), 3)
+        # horizontal
+        pygame.draw.line(surface, GRID_COLOR,
+                         (0, 100 + i * CELL_SIZE),
+                         (WINDOW_WIDTH, 100 + i * CELL_SIZE), 3)
+
+def draw_winning_line(surface, line):
+    """Draw a highlighted line through the winning cells."""
+    start_rect = cell_rect(line[0])
+    end_rect   = cell_rect(line[2])
+    start = start_rect.center
+    end   = end_rect.center
+    pygame.draw.line(surface, WIN_COLOR, start, end, 8)
+
+def draw_board(surface, board, hover_index, winning_line):
+    for i in range(9):
+        rect = cell_rect(i)
+
+        # Hover highlight
+        if i == hover_index and board[i] is None:
+            pygame.draw.rect(surface, HOVER_COLOR, rect)
+
+        # Pieces
+        if board[i] == 'X':
+            color = X_COLOR if not winning_line or i in winning_line else DIM_COLOR
+            draw_x(surface, rect, color)
+        elif board[i] == 'O':
+            color = O_COLOR if not winning_line or i in winning_line else DIM_COLOR
+            draw_o(surface, rect, color)
+
+    draw_grid(surface)
+
+    if winning_line:
+        draw_winning_line(surface, winning_line)
+
+def draw_header(surface, font_large, font_small, status, scores):
+    """Draw the top area: score on left, status message in center."""
+    # Score
+    x_label = font_small.render(f"You (X)  {scores['X']}", True, X_COLOR)
+    o_label = font_small.render(f"{scores['O']}  AI (O)", True, O_COLOR)
+    d_label = font_small.render(f"Draws: {scores['D']}", True, DIM_COLOR)
+
+    surface.blit(x_label, (20, 20))
+    surface.blit(o_label, (WINDOW_WIDTH - o_label.get_width() - 20, 20))
+    surface.blit(d_label, (WINDOW_WIDTH // 2 - d_label.get_width() // 2, 20))
+
+    # Status
+    status_surf = font_large.render(status, True, TEXT_COLOR)
+    surface.blit(status_surf,
+                 (WINDOW_WIDTH // 2 - status_surf.get_width() // 2, 55))
+
+def draw_restart_hint(surface, font_small):
+    hint = font_small.render("Press R to restart", True, DIM_COLOR)
+    surface.blit(hint, (WINDOW_WIDTH // 2 - hint.get_width() // 2,
+                        WINDOW_HEIGHT - 30))
+
+# ── Main ───────────────────────────────────────────────────────────────────────
+
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
+    pygame.display.set_caption("Tic-Tac-Toe — Minimax AI")
+    clock = pygame.time.Clock()
+
+    font_large = pygame.font.SysFont("Segoe UI", 22, bold=True)
+    font_small = pygame.font.SysFont("Segoe UI", 17)
+
+    def new_game():
+        return {
+            'board':        [None] * 9,
+            'game_over':    False,
+            'winner':       None,
+            'winning_line': [],
+            'status':       "Your turn",
+            'ai_thinking':  False,
+            'ai_move_time': None,   # when to actually execute AI move
+        }
+
+    state  = new_game()
+    scores = {'X': 0, 'O': 0, 'D': 0}
+
+    while True:
+        clock.tick(60)
+        mouse_pos = pygame.mouse.get_pos()
+
+        # Work out which cell the mouse is over
+        hover_index = None
+        for i in range(9):
+            if cell_rect(i).collidepoint(mouse_pos):
+                hover_index = i
+                break
+
+        # ── Events ────────────────────────────────────────────────────────────
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_r:
+                    state = new_game()
+
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if (not state['game_over']
+                        and not state['ai_thinking']
+                        and hover_index is not None
+                        and state['board'][hover_index] is None):
+
+                    # Human plays X
+                    state['board'][hover_index] = 'X'
+                    winner, line = check_winner(state['board'])
+
+                    if winner:
+                        state['game_over']    = True
+                        state['winner']       = winner
+                        state['winning_line'] = line
+                        if winner == 'X':
+                            state['status'] = "You win!"
+                            scores['X'] += 1
+                        else:
+                            state['status'] = "Draw!"
+                            scores['D'] += 1
+                    else:
+                        # Schedule AI move with a small delay so it feels natural
+                        state['ai_thinking']  = True
+                        state['status']       = "AI thinking..."
+                        state['ai_move_time'] = time.time() + 0.4
+
+        # ── AI move (delayed) ─────────────────────────────────────────────────
+        if (state['ai_thinking']
+                and state['ai_move_time']
+                and time.time() >= state['ai_move_time']):
+
+            move = best_move(state['board'])
+            if move is not None:
+                state['board'][move] = 'O'
+
+            winner, line = check_winner(state['board'])
+            state['ai_thinking'] = False
+
+            if winner:
+                state['game_over']    = True
+                state['winner']       = winner
+                state['winning_line'] = line
+                if winner == 'O':
+                    state['status'] = "AI wins!"
+                    scores['O'] += 1
+                else:
+                    state['status'] = "Draw!"
+                    scores['D'] += 1
+            else:
+                state['status'] = "Your turn"
+
+        # ── Draw ──────────────────────────────────────────────────────────────
+        screen.fill(BG)
+        draw_header(screen, font_large, font_small, state['status'], scores)
+        draw_board(screen, state['board'],
+                   hover_index if not state['game_over'] else None,
+                   state['winning_line'])
+
+        if state['game_over']:
+            draw_restart_hint(screen, font_small)
+
+        pygame.display.flip()
+
+if __name__ == "__main__":
+    main()
